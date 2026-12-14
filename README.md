@@ -2,56 +2,36 @@
 
 <img src="git_assets/banner.png" align=""></img>
 
-Godot 4.4 / 4.5 plugin to convert any Godot variant to raw JSON & back, with absolutely no data loss.
+Godot 4.5 / 4.6 plugin to convert any Godot variant to raw JSON & back.
+
+[![Release](https://img.shields.io/badge/-gray?style=flat&logo=discord)](https://dsc.gg/sohp) **Version:** 2.0.1
 
 </div>
 
-**Version:** 1.3.4
+# **Introduction**
+This plugin can serialize pretty much any\* data type within Godot to a JSON-compatible dictionary. You can serialize entire objects or trees of objects while preserving all data.
 
-[![Release](https://img.shields.io/badge/Need_help%3F-gray?style=flat&logo=discord)](https://dsc.gg/sohp)
-
-# **Introduction:**
-This plugin can serialize any data type within Godot to raw readable JSON so long as the appropriate type handlers have been implemented. You can serialize any custom & built-in classes too.
-
-Any-JSON is very simple to use, no need for setup or specification. Most common classes should already be supported, but if you run into an object with an unsupported class you can simply add that class to the `A2J.object_registry` & try again. For finer control over how things get done, see [rulesets](#rulesets).
+Any-JSON is very simple to use, no need for setup or specification. All built-in classes should already be supported, but if you run into an object with an unsupported class you can simply add that class to the `A2J.object_registry` & try again. For finer control over how things get done, see [rulesets](#rulesets).
 
 After converting your item to an AJSON dictionary, you can use `JSON.stringify` to turn it into a raw text string but you will need to convert it back to a dictionary using `JSON.parse_string` if you want to convert it back to the original item.
 
-# **Table of contents:**
-- [Why use over alternatives](#why-use-over-alternatives)
+# **Table of contents**
 - [Features](#features)
   - [Supported types](#all-types-handled)
   - [Recursive](#nesting-all-the-way)
   - [Type-safe](#types-preserved)
   - [Modular](#modular)
   - [Editor-ready](#editor-ready)
-  - [Rulesets](#rulesets)
-  - [Error logs](#error-logs)
+  - [Error server](#error-logs)
+- [Rulesets](#rulesets)
 - [Preserving data integrity](#preserving-data-integrity)
+- [Editing object registry](#editing-the-object-registry)
 - [Examples](#example-usage)
   - [Adding to object registry](#adding-to-object-registry)
   - [Serializing to AJSON](#serializing-to-ajson)
   - [Serializing back from AJSON](#serializing-back-from-ajson)
   - [Safe deserialization](#safe-deserialization)
   - [More...](./examples/)
-
-# Why use over alternatives
-## JSON.stringify
-This is good for storing simple data structures like primitives in arrays & dictionaries, but cannot support objects or more complex Variant types.
-
-## JSON.from_native
-This is by far the best solution at your disposal in Godot, if you are willing to sacrifice flexibility, security, & size.
-
-`JSON.from_native` does not give you any control over serialization besides the `full_objects` parameter that determines whether or not it will serialize objects. It also leaves you vulnerable to external code execution as it also stores all scripts with no option to exclude them in objects.
-
-Another reason you might consider using Any-JSON instead, is that `JSON.from_native` produces about 25% more text in my testing, taking up more space than outputs in Any-JSON. This is because the way the JSON is structured is just less efficient, but mostly because it also stores values that can be outright discarded as they are default values that can be restored during deserialization.
-
-The final downside to this is that you cannot serialize local classes (classes without a global name), it will just throw an error. This is probably not a concern for anyone.
-
-In conclusion, use Any-JSON for fine control & security via [rulesets](#rulesets). If that does not matter to you, use `JSON.from_native`.
-
-## var_to_str / var_to_bytes
-This has all the issues that `JSON.from_native` has, except it does produce smaller outputs since it does not have to conform to the JSON standard.
 
 # Features
 ## All types handled
@@ -83,7 +63,7 @@ All types listed below can be converted to JSON & back while preserving every de
 - Transform2D, Transform3D
 - Projection
 
-As of Godot 4.5 this is almost every `Variant.Type` available in GDScript that isn't run-time exclusive (like `RID`). If new types are added to GDScript you can add your own handler by extending `A2JTypeHandler` & adding an instance of the handler to `A2J.type_handlers`.
+As of Godot 4.6 this is almost every `Variant.Type` available in GDScript that isn't run-time exclusive (like `RID`). If new types are added to GDScript you can add your own handler by extending `A2JTypeHandler` & adding an instance of the handler to `A2J.type_handlers`.
 
 **Note:**
 Packed array types are converted to a long hexadecimal string, so they will not be human readable.
@@ -134,31 +114,100 @@ Everything is coded in GDScript across distinct classes & files, allowing for ea
 Unlike the most common alternatives, Any-JSON can work in the editor so it can be used within other editor tools.
 A downside to `ResourceSaver` is that the resource path, UID, & other meta data are saved when used in the editor. This was one of the main drives for me to make Any-JSON, as this would not be viable for some of my purposes.
 
-## Rulesets
+## Error logs
+Custom errors are printed to the console when serialization goes wrong. A generic unknown class error would look something like this `ERROR: A2JObjectTypeHandler.gd found error at ROOT > SomeProperty > @index:0: Class "MyCustomClass" is not defined in registry.`.
+
+You can connect to the `A2J.error_server` to run code when an error occurs.
+There are 2 signals emitted from `A2J.error_server`.
+- `handler_error`: Emitted when any of the type handlers catch an error.
+- `core_error`: Emitted when the core A2J process catches an error.
+
+
+# Rulesets
 A "ruleset" can be supplied when converting to or from AJSON allowing fine control over serialization. Something you don't get with `var_to_str` & not as much with `ResourceSaver`.
 
-**Basic rules:**
-- `type_exclusions (Array[String])`: Types of variables that will be discarded.
-- `type_inclusions (Array[String])`: Types of variables that are allowed, all others will be discarded. If left empty, all types are permitted.
-- `class_exclusions (Array[String])`: Object classes that will be discarded.
-- `class_inclusions (Array[String])`: Object classes that are allowed, all others will be discarded. If left empty, all types are permitted.
-- `property_exclusions (Dictionary[String,Array[String]])`: Names of properties that will be discarded for each object. Can be used to exclude for example `Resource` specific properties like `resource_path`.
-- `property_inclusions (Dictionary[String,Array[String]])`: Names of properties that are permitted for each object. Used for only saving specific properties. Will not be used if left empty.
-- `exclude_private_properties (bool)`: Exclude properties that start with an underscore "\_". Also affects metadata properties.
-- `exclude_properties_set_to_default (bool)`: Exclude properties whoms values are the same as the default of that property. This is used to reduce the amount of data we have to store, but isn't recommended if the defaults of class properties are expected to change.
-- `fppe_mitigation (bool)`: Limits the number of decimals any floating point number can have to just 8, removing floating point precision errors.
+The layout of a ruleset is simple. Rules are set per-class. You can also use special keys that start with "@" to specify groups of rules that apply to things based on the key. For example the "\@global" group specifies rules that apply to every class.
 
-**Advanced Rules:**
-- `property_references (Dictionary[String,Array[String]])`: Names of object properties that will be converted to a named reference when converting to JSON. Named values can be supplied during conversion back to the original item with `references`.
-- `references (Dictionary[String,Dictionary[String,Variant]])`: Variants to replace property references with.
-- `instantiator_function (Callable(registered_object:Object, object_class:String, args:Array=[]) -> Object)`: Used for implementing custom logic for object instantiation. Useful for changing values after instantiation. The returned object will be used to compare default values when converting to AJSON, & will be used as a base when converting from AJSON.
-- `instantiator_arguments (Dictionary[String,Array])`: Arguments that will be passed to the object's `new` method.
-- `midpoint (Callable(item:Variant, ruleset:Dictionary) -> bool)`: Called right before conversion for every variable & property including nested ones. Returning `true` will permit conversion, returning `false` will discard the conversion for that item.
+Example:
+```
+{
+  # This is where you can put rules that apply to EVERYTHING you serialize or deserialize.
+  '@global': {
+    # ...
+  },
+  # This is where you can put rules that only apply to nodes.
+  'Node': {
+    # ...
+  },
+  'MyCustomClass': {
+    # ...
+  },
+}
+```
 
-## Error logs
-Custom errors are printed to the console when serialization goes wrong. You can access a history of these errors through the `error_stack` property on type handlers.
+## Special groups
+### `@global`
+Rules that apply everywhere.
 
-If you don't want to proactively check these logs, you may use the `A2J.error_server` to connect functions to the error signals provided.
+### `@depth:<int>[+,-]`
+Rules that only apply a certain tree depth. Use the `+` sign to have this group also affect all depths above the specified depth. Use the `-` sign to also affect depths below.
+
+## Rule modifiers
+You can add modifiers to the end of rule keys to affect it's behavior. Here is an example: `type_exclusions@des`.
+
+### `@des`
+The rule will only apply during deserialization (converting *from* an AJSON object).
+
+### `@ser`
+The rule will only apply during serialization (converting *to* an AJSON object).
+
+## Basic rules
+### `type_exclusions (Array[String])`
+Variant types that will be discarded.
+
+### `type_inclusions (Array[String])`
+Variant types that are allowed, all other types will be discarded unless the list is left empty.
+
+### `class_exclusions (Array[String])`
+Object classes that will be discarded.
+
+### `class_inclusions (Array[String])`
+Object classes that are allowed, all other classes will be discarded unless the list is left empty.
+
+### `property_exclusions (Array[String])`
+Property names that will be discarded.
+
+### `property_inclusions (Array[String])`
+Property names that are allowed, all other properties will be discarded unless the list is left empty.
+
+### `exclude_private_properties (bool=false)`
+Exclude object properties that start with an underscore. Also affects object metadata properties.
+
+### `exclude_default_values (bool=false)`:
+Exclude object properties with values the same as the default of that property. This can be enabled to prevent saving unnecessary data.
+
+## Advanced rules
+
+### `automatic_resource_references (bool=false)`
+Automatically convert external resource objects to references when serializing to AJSON. This will only affect resources available as it's own file.
+
+### `property_references (Dictionary[String,String])`
+Names of object properties that will be converted to a named reference (that doesn't store any actual data) when serializing to AJSON. The value of this property must be supplied during deserialization using the `property_reference_values` rule.
+
+### `property_reference_values (Dictionary[String,Variant])`
+Variants to replace named references with during deserialization.
+
+### `instantiator_arguments (Dictionary[String,Array])`
+Arguments that will be passed to the class' `new` method where the class name is the dictionary key & the arguments are the dictionary value. Should be used under global rule group.
+
+### `instantiator_function (Callable(registered_object:Object, object_class:String, args:Array=[]) -> Object)`
+ Used for implementing custom logic for object instantiation. Useful for changing values after instantiation. The returned object will be used to compare default values when converting to AJSON, & will be used as a base when converting from AJSON.
+
+ Does not make a difference which rule group this rule is used under.
+
+### `midpoint (Callable(item:Variant, ruleset:Dictionary) -> bool)`
+Called right before serializing a variant. Returning `true` will permit the variant to be passed on, returning `false` will discard the variant (passing `null` instead).
+
 
 # Preserving data integrity
 Here are a few rules you should follow so that you don't risk losing any data during or after serialization.
@@ -166,6 +215,26 @@ Here are a few rules you should follow so that you don't risk losing any data du
 - **Don't modify property defaults:** (Only applies if you use `exclude_properties_set_to_default` rule) Don't modify the default values of properties in classes that are used in serialization.
 - **Be aware of script dependencies:** Properties dependent on the original object's script in AJSON will be lost unless the script property is present in the AJSON (as a reference or an actual script object).
 - **Version mismatching:** Never use AJSON data produced from outdated versions of Any-JSON. Always use the same version to deserialize as you used to originally serialize that data. However, minor versions should still be cross compatible (X.X.*).
+
+# Editing the object registry
+In Any-JSON the object registry is a collection of classes & their names. This is required for the plugin to find & access the class methods. You may need to edit the object registry if you have custom classes or if there are built-in classes that you have removed from the engine.
+
+The simpliest way to do this is via code in your project.
+```gdscript
+A2J.object_registry.set('my_custom_class', my_custom_class)
+```
+However with this method it is only effective for *adding* to the registry. If you need to remove classes that are no longer available or that you have explicitly removed from your engine, then you have 2 options.
+1. Manually find & remove the class(es) from `object_registry` in `A2J.gd` in the plugin's folder.
+2. Use the registry generator tool included in the repo to replace the value of `object_registry`.
+
+I recommend including only the classes that you *know* you will be passing through Any-JSON. The default object registry includes nearly every built-in instantiable class in Godot, but that is only for the convenience of new or one-time users. In reality you will never need all of those classes.
+
+## Using the registry generator
+To use this tool, make sure you have the entire repo downloaded & open inside Godot. Now open the registry generator scene & select the top node, you should see a "Generate" button in the inspector dock.
+
+Clicking "Generate" will output the new registry in the `output_path` defined in the inspector. There are 2 main settings you need to know about:
+- `engine_compilation_configuration`: GDBuild file to use for deciding which classes to include in the generated registry. This can also use "disabled_build_options" to decide classes to exclude.
+- `more_disabled_classes`: Classes to exclude in the generated registry.
 
 # Example usage
 ## Adding to object registry
@@ -203,8 +272,10 @@ A2J.object_registry.merge({
 
 # Add instantiator arguments for "custom_class_3".
 var ruleset := {
-  'instantiator_arguments': {
-    'custom_class_3': [100], # With this, "custom_class_3" will be instantiated with the first argument in it's constructor as "100".
+  '@global': {
+    'instantiator_arguments': {
+  	'custom_class_3': [100], # With this, "custom_class_3" will be instantiated with the first argument in it's constructor as "100".
+    },
   },
 }
 ```
@@ -230,9 +301,9 @@ class custom_class:
 
 var ruleset := {
   # Excludes the "var_1" property for "custom_class".
-  'property_exclusions': {
-	'custom_class': [
-	  'var_1',
+  'custom_class': {
+    'property_exclusions': [
+      'var_1',
     ],
   },
 }
@@ -255,16 +326,20 @@ print(type_string(typeof(result))) # Prints "Vector3".
 ```
 
 ## Safe deserialization
-This is how you can deserialize AJSON data without the risk of running external code. (1.3.0+, "class_exclusions" rule not introduced before then).
+This is how you can deserialize AJSON data without the risk of running external code.
 ```gdscript
 var ruleset := {
-  'class_exclusions': [
-    'GDScript',
-  ],
+  '@global': {
+    'class_exclusions@des': [
+  	'GDScript',
+    ],
+  },
 }
 
 var result = A2J.from_json(your_serialized_object, ruleset)
 ```
-In this example we utilize the "class\_exclusions" rule to exclude any object with the class name "GDScript". Any instances of a GDScript object in the AJSON will be discarded during conversion back to an object.
+In this example we utilize the "class\_exclusions" rule (with [@des](#des) modifier) to exclude any object with the class name "GDScript during deserialization. Any instances of a GDScript object in the AJSON will be discarded during conversion back to an object.
+
+However if your object is like a node with a script attached, you cannot exclude the script otherwise script dependent variables will be lost. You should **reference** the script instead excluding it see [rulesets -> advanced rules](#rulesets).
 
 If you have any other classes in the `A2J.object_registry` that can execute arbitrary code, you may want to add them to the list of exclusions.

@@ -2,6 +2,12 @@
 ## Main API for the Any-JSON plugin.
 class_name A2J extends RefCounted
 
+enum State {
+	IDLE,
+	SERIALIZING,
+	DESERIALIZING,
+}
+
 ## Primitive types that do not require handlers.
 const primitive_types:Array[Variant.Type] = [
 	TYPE_NIL,
@@ -11,40 +17,32 @@ const primitive_types:Array[Variant.Type] = [
 	TYPE_STRING,
 ]
 
-## The default ruleset used when calling [code]to_json[/code].
-const default_ruleset_to:Dictionary = {
-	'type_exclusions': [
-		'RID',
-		'Signal',
-		'Callable',
-	],
-	'type_inclusions': [],
-	'class_exclusions': [],
-	'class_inclusions': [],
-	'property_exclusions': {
-		# Exclude all resource properties when converting to AJSON.
-		'Resource': [
+## The default ruleset used when serializing or deserializing.
+const default_ruleset:Dictionary[String,Dictionary] = {
+	# Rules applied everywhere.
+	'@global': {
+		'type_exclusions': [
+			'RID',
+			'Signal',
+			'Callable',
+		],
+		'type_inclusions': [],
+		'class_exclusions': [],
+		'class_inclusions': [],
+		'exclude_private_properties': true,
+		'exclude_default_properties': true,
+		'automatic_resource_references': true,
+	},
+	# Rules applied only to the [class Resource] class.
+	'Resource': {
+		'property_exclusions': [
 			'resource_local_to_scene',
 			'resource_path',
 			'resource_name',
 			'resource_scene_unique_id',
 			'resource_priority',
 		],
-	},
-	'property_inclusions': {},
-	'exclude_private_properties': true, # Exclude properties that start with an underscore "_".
-	'exclude_properties_set_to_default': true, # Exclude properties whoms values are the same as the default of that property. This is used to reduce the amount of data we have to store, but isn't recommended if the defaults of class properties are expected to change.
-	'property_references': {}, # Property names that will be converted to references instead of being converted to JSON representations of that property.
-	'instantiator_arguments': {}, # Arguments that will be passed to the object's `new` method. 
-	'fppe_mitigation': false, # Floating point precision error mitigation.
-}
-
-## The default ruleset used when calling [code]from_json[/code].
-const default_ruleset_from:Dictionary = {
-	'type_exlcusions': default_ruleset_to.type_exclusions,
-	'property_exclusions': default_ruleset_to.property_exclusions,
-	'exclude_private_properties': true,
-	'references': {}, # Named references & the values to assign to them.
+	}
 }
 
 const error_strings:PackedStringArray = [
@@ -55,21 +53,24 @@ const error_strings:PackedStringArray = [
 
 
 # Template for instantiator function.
-static func _default_instantiator_function(registered_object:Object, _object_class:String, args:Array=[]) -> Object:
+static func _default_instantiator_function(registered_object:Object, _object_class:StringName, args:Array=[]) -> Object:
 	return registered_object.callv('new', args)
 
 
 static var _vector_type_handler := A2JVectorTypeHandler.new()
 static var _packed_array_type_handler := A2JPackedArrayTypeHandler.new()
 static var _misc_type_handler := A2JMiscTypeHandler.new()
+static var _object_type_handler := A2JObjectTypeHandler.new()
+static var _array_type_handler := A2JArrayTypeHandler.new()
+static var _dictionary_type_handler := A2JDictionaryTypeHandler.new()
 ## A2JTypeHandlers that can be used.
 ## You can add custom type handlers here.
 static var type_handlers:Dictionary[String,A2JTypeHandler] = {
 	'A2JRef':A2JReferenceTypeHandler.new(),
-	'Object':A2JObjectTypeHandler.new(),
-	'Array':A2JArrayTypeHandler.new(),
-	'Dictionary':A2JDictionaryTypeHandler.new(),
-	'Vector':_vector_type_handler, 'Vector2':_vector_type_handler, 'Vector2i':_vector_type_handler,
+	'Obj':_object_type_handler, 'Object':_object_type_handler,
+	'Array':_array_type_handler,
+	'Dictionary':_dictionary_type_handler,
+	'Vector':_vector_type_handler, 'VectorI':_vector_type_handler, 'Vector2':_vector_type_handler, 'Vector2i':_vector_type_handler,
 	'Vector3':_vector_type_handler, 'Vector3i':_vector_type_handler,
 	'Vector4':_vector_type_handler, 'Vector4i':_vector_type_handler,
 	'PackedByteArray':_packed_array_type_handler,
@@ -90,65 +91,159 @@ static var type_handlers:Dictionary[String,A2JTypeHandler] = {
 	'Projection':_misc_type_handler,
 }
 
-## Set of recognized objects used for conversion to & from AJSON.
-## You can safely add or remove objects from this registry as you see fit.
+## Set of recognized classes used for conversion to & from AJSON.
+## You can safely add or remove classes from this registry as you see fit.
 ## [br][br]
-## Is equipped with many (but not all) built-in Godot classes by default.
+## Is, by default; equipped with many but not all built-in Godot classes.
+## [br]
+## This also means if your game export excludes certain classes you may need to remove them from here.
 static var object_registry:Dictionary[StringName,Object] = {
-	'Object':Object, 'RefCounted':RefCounted, 'Resource':Resource, 'Script':Script, 'GDScript':GDScript, 'GDExtension':GDExtension,
-	# Shader.
-	'Shader':Shader, 'ShaderInclude':ShaderInclude, 'VisualShader':VisualShader, 'VisualShaderNode':VisualShaderNode,
-	# Texture.
-	'Texture':Texture, 'Texture2D':Texture2D, 'AnimatedTexture':AnimatedTexture, 'AtlasTexture':AtlasTexture, 'CameraTexture':CameraTexture, 'CanvasTexture':CanvasTexture, 'CompressedTexture2D':CompressedTexture2D, 'CurveTexture':CurveTexture, 'CurveXYZTexture':CurveXYZTexture, 'DPITexture':DPITexture, 'ExternalTexture':ExternalTexture, 'Gradient':Gradient, 'GradientTexture1D':GradientTexture1D, 'GradientTexture2D':GradientTexture2D, 'ImageTexture':ImageTexture, 'ImageTexture3D':ImageTexture3D, 'MeshTexture':MeshTexture, 'NoiseTexture2D':NoiseTexture2D, 'NoiseTexture3D':NoiseTexture3D, 'PlaceholderTexture2D':PlaceholderTexture2D, 'ViewportTexture':ViewportTexture,
-	# Animation.
-	'Animation':Animation, 'AnimationLibrary':AnimationLibrary, 'AnimationNode':AnimationNode, 'AnimationNodeAdd2':AnimationNodeAdd2, 'AnimationNodeAdd3':AnimationNodeAdd3, 'AnimationNodeAnimation':AnimationNodeAnimation, 'AnimationNodeBlend2':AnimationNodeBlend2, 'AnimationNodeBlend3':AnimationNodeBlend3, 'AnimationNodeBlendSpace1D':AnimationNodeBlendSpace1D, 'AnimationNodeBlendSpace2D':AnimationNodeBlendSpace2D, 'AnimationNodeBlendTree':AnimationNodeBlendTree, 'AnimationNodeExtension':AnimationNodeExtension, 'AnimationNodeOneShot':AnimationNodeOneShot, 'AnimationNodeOutput':AnimationNodeOutput, 'AnimationNodeStateMachine':AnimationNodeStateMachine,
-	# Mesh.
-	'Mesh':Mesh, 'ArrayMesh':ArrayMesh, 'PrimitiveMesh':PrimitiveMesh, 'BoxMesh':BoxMesh, 'CapsuleMesh':CapsuleMesh, 'CylinderMesh':CylinderMesh, 'PlaneMesh':PlaneMesh, 'QuadMesh':QuadMesh, 'PointMesh':PointMesh, 'PrismMesh':PrismMesh, 'RibbonTrailMesh':RibbonTrailMesh, 'SphereMesh':SphereMesh, 'TextMesh':TextMesh, 'TorusMesh':TorusMesh, 'TubeTrailMesh':TubeTrailMesh, 'PlaceholderMesh':PlaceholderMesh, 'ImmediateMesh':ImmediateMesh,
-	# Material.
-	'Material':Material, 'ShaderMaterial':ShaderMaterial, 'CanvasItemMaterial':CanvasItemMaterial, 'PanoramaSkyMaterial':PanoramaSkyMaterial, 'ParticleProcessMaterial':ParticleProcessMaterial, 'PhysicalSkyMaterial':PhysicalSkyMaterial, 'ProceduralSkyMaterial':ProceduralSkyMaterial, 'StandardMaterial3D':StandardMaterial3D, 'ORMMaterial3D':ORMMaterial3D, 'FogMaterial':FogMaterial, 'PlaceholderMaterial':PlaceholderMaterial,
-	# Occluder3D.
-	'Occluder3D':Occluder3D, 'ArrayOccluder3D':ArrayOccluder3D, 'BoxOccluder3D':BoxOccluder3D, 'PolygonOccluder3D':PolygonOccluder3D, 'QuadOccluder3D':QuadOccluder3D, 'SphereOccluder3D':SphereOccluder3D,
-	# AudioBusLayout / AudioEffect / AudioStream.
-	'AudioBusLayout':AudioBusLayout, 'AudioEffect':AudioEffect, 'AudioEffectAmplify':AudioEffectAmplify, 'AudioEffectChorus':AudioEffectChorus, 'AudioEffectCompressor':AudioEffectCompressor, 'AudioEffectDelay':AudioEffectDelay, 'AudioEffectDistortion':AudioEffectDistortion, 'AudioEffectReverb':AudioEffectReverb, 'AudioEffectPhaser':AudioEffectPhaser, 'AudioEffectFilter':AudioEffectFilter,
-	'AudioStream':AudioStream, 'AudioStreamGenerator':AudioStreamGenerator, 'AudioStreamGeneratorPlayback':AudioStreamGeneratorPlayback, 'AudioStreamInteractive':AudioStreamInteractive, 'AudioStreamMicrophone':AudioStreamMicrophone, 'AudioStreamMP3':AudioStreamMP3, 'AudioStreamOggVorbis':AudioStreamOggVorbis, 'AudioStreamPlayback':AudioStreamPlayback, 'AudioStreamPlaybackInteractive':AudioStreamPlaybackInteractive, 'AudioStreamPlaybackOggVorbis':AudioStreamPlaybackOggVorbis, 'AudioStreamPlaybackPlaylist':AudioStreamPlaybackPlaylist, 'AudioStreamPlaybackPolyphonic':AudioStreamPlaybackPolyphonic, 'AudioStreamPlaybackResampled':AudioStreamPlaybackResampled, 'AudioStreamPlaybackSynchronized':AudioStreamPlaybackSynchronized,
-	# Shape.
-	'Shape2D':Shape2D, 'CapsuleShape2D':CapsuleShape2D, 'CircleShape2D':CircleShape2D, 'ConcavePolygonShape2D':ConcavePolygonShape2D, 'ConvexPolygonShape2D':ConvexPolygonShape2D, 'RectangleShape2D':RectangleShape2D, 'SegmentShape2D':SegmentShape2D, 'SeparationRayShape2D':SeparationRayShape2D, 'WorldBoundaryShape2D':WorldBoundaryShape2D,
-	'BoxShape3D':BoxShape3D, 'CapsuleShape3D':CapsuleShape3D, 'ConcavePolygonShape3D':ConcavePolygonShape3D, 'ConvexPolygonShape3D':ConvexPolygonShape3D, 'CylinderShape3D':CylinderShape3D, 'HeightMapShape3D':HeightMapShape3D, 'SeparationRayShape3D':SeparationRayShape3D, 'SphereShape3D':SphereShape3D, 'WorldBoundaryShape3D':WorldBoundaryShape3D,
-	# Theme / StyleBox / Font.
-	'FontFile':FontFile, 'FontVariation':FontVariation, 'SystemFont':SystemFont,
-	'Theme':Theme, 'StyleBoxEmpty':StyleBoxEmpty, 'StyleBoxFlat':StyleBoxFlat, 'StyleBoxLine':StyleBoxLine, 'StyleBoxTexture':StyleBoxTexture,
-	# Multiplayer.
-	'SceneMultiplayer':SceneMultiplayer, 'MultiplayerPeer':MultiplayerPeer, 'OfflineMultiplayerPeer':OfflineMultiplayerPeer, 'ENetMultiplayerPeer':ENetMultiplayerPeer, 'MultiplayerPeerExtension':MultiplayerPeerExtension,
-	# InputEvent.
-	'InputEventAction':InputEventAction, 'InputEventJoypadButton':InputEventJoypadButton, 'InputEventJoypadMotion':InputEventJoypadMotion, 'InputEventKey':InputEventKey, 'InputEventMagnifyGesture':InputEventMagnifyGesture, 'InputEventMIDI':InputEventMIDI, 'InputEventMouseButton':InputEventMouseButton, 'InputEventMouseMotion':InputEventMouseMotion, 'InputEventPanGesture':InputEventPanGesture, 'InputEventScreenDrag':InputEventScreenDrag, 'InputEventScreenTouch':InputEventScreenTouch, 'InputEventShortcut':InputEventShortcut,
-	# Noise.
-	'FastNoiseLite': FastNoiseLite,
-	# Misc.
-	'BitMap':BitMap, 'BoneMap':BoneMap, 'ColorPalette':ColorPalette, 'Curve':Curve, 'Curve2D':Curve2D, 'Curve3D':Curve3D, 'CameraAttributes':CameraAttributes, 'CameraAttributesPhysical':CameraAttributesPhysical, 'CameraAttributesPractical':CameraAttributesPractical, 'LabelSettings':LabelSettings, 'SyntaxHighlighter':SyntaxHighlighter, 'CodeHighlighter':CodeHighlighter, 'Translation':Translation, 'OptimizedTranslation':OptimizedTranslation, 'PhysicsMaterial':PhysicsMaterial, 'ButtonGroup':ButtonGroup,
-	# Node.
-	'Node':Node, 'Timer':Timer,
-	'Window':Window, 'FileDialog':FileDialog, 'AcceptDialog':AcceptDialog, 'ConfirmationDialog':ConfirmationDialog, 'EditorFileDialog':EditorFileDialog, 'ScriptCreateDialog':ScriptCreateDialog, 'Popup':Popup, 'PopupMenu':PopupMenu, 'PopupPanel':PopupPanel,
-	'AudioStreamPlayer':AudioStreamPlayer, 'AudioStreamPlayer2D':AudioStreamPlayer2D, 'AudioStreamPlayer3D':AudioStreamPlayer3D,
-	'CanvasLayer':CanvasLayer, 'CanvasGroup':CanvasGroup, 'CanvasModulate':CanvasModulate, 'Parallax2D':Parallax2D,
-	'Control':Control, 'Node2D':Node2D, 'Node3D':Node3D, 'Camera2D':Camera2D, 'Camera3D':Camera3D,
+	'AESContext':AESContext, 'AStar2D':AStar2D, 'AStar3D':AStar3D, 'AStarGrid2D':AStarGrid2D, 'AcceptDialog':AcceptDialog, 
+	'AimModifier3D':AimModifier3D, 'AnimatableBody2D':AnimatableBody2D, 'AnimatableBody3D':AnimatableBody3D, 'AnimatedSprite2D':AnimatedSprite2D, 'AnimatedSprite3D':AnimatedSprite3D, 
+	'AnimatedTexture':AnimatedTexture, 'Animation':Animation, 'AnimationLibrary':AnimationLibrary, 'AnimationPlayer':AnimationPlayer, 'AnimationTree':AnimationTree, 
+	'Area2D':Area2D, 'Area3D':Area3D, 'ArrayMesh':ArrayMesh, 'ArrayOccluder3D':ArrayOccluder3D, 'AspectRatioContainer':AspectRatioContainer, 
+	'AtlasTexture':AtlasTexture, 'BackBufferCopy':BackBufferCopy, 'BaseButton':BaseButton, 'BitMap':BitMap, 'Bone2D':Bone2D, 
+	'BoneAttachment3D':BoneAttachment3D, 'BoneConstraint3D':BoneConstraint3D, 'BoneMap':BoneMap, 'BoneTwistDisperser3D':BoneTwistDisperser3D, 'BoxContainer':BoxContainer, 
+	'BoxMesh':BoxMesh, 'BoxOccluder3D':BoxOccluder3D, 'BoxShape3D':BoxShape3D, 'Button':Button, 'ButtonGroup':ButtonGroup, 
+	'CCDIK3D':CCDIK3D, 'CPUParticles2D':CPUParticles2D, 'CPUParticles3D':CPUParticles3D, 'CSGBox3D':CSGBox3D, 'CSGCombiner3D':CSGCombiner3D, 
+	'CSGCylinder3D':CSGCylinder3D, 'CSGMesh3D':CSGMesh3D, 'CSGPolygon3D':CSGPolygon3D, 'CSGSphere3D':CSGSphere3D, 'CSGTorus3D':CSGTorus3D, 
+	'CallbackTweener':CallbackTweener, 'Camera2D':Camera2D, 'Camera3D':Camera3D, 'CameraAttributes':CameraAttributes, 'CameraAttributesPhysical':CameraAttributesPhysical, 
+	'CameraAttributesPractical':CameraAttributesPractical, 'CameraFeed':CameraFeed, 'CameraTexture':CameraTexture, 'CanvasGroup':CanvasGroup, 'CanvasItemMaterial':CanvasItemMaterial, 
+	'CanvasLayer':CanvasLayer, 'CanvasModulate':CanvasModulate, 'CanvasTexture':CanvasTexture, 'CapsuleMesh':CapsuleMesh, 'CapsuleShape2D':CapsuleShape2D, 
+	'CapsuleShape3D':CapsuleShape3D, 'CenterContainer':CenterContainer, 'CharFXTransform':CharFXTransform, 'CharacterBody2D':CharacterBody2D, 'CharacterBody3D':CharacterBody3D, 
+	'CheckBox':CheckBox, 'CheckButton':CheckButton, 'CircleShape2D':CircleShape2D, 'CodeEdit':CodeEdit, 'CodeHighlighter':CodeHighlighter, 
+	'CollisionPolygon2D':CollisionPolygon2D, 'CollisionPolygon3D':CollisionPolygon3D, 'CollisionShape2D':CollisionShape2D, 'CollisionShape3D':CollisionShape3D, 'ColorPalette':ColorPalette, 
+	'ColorPicker':ColorPicker, 'ColorPickerButton':ColorPickerButton, 'ColorRect':ColorRect, 'Compositor':Compositor, 'CompositorEffect':CompositorEffect, 
+	'CompressedCubemap':CompressedCubemap, 'CompressedCubemapArray':CompressedCubemapArray, 'CompressedTexture2D':CompressedTexture2D, 'CompressedTexture2DArray':CompressedTexture2DArray, 'CompressedTexture3D':CompressedTexture3D, 
+	'ConcavePolygonShape2D':ConcavePolygonShape2D, 'ConcavePolygonShape3D':ConcavePolygonShape3D, 'ConeTwistJoint3D':ConeTwistJoint3D, 'ConfigFile':ConfigFile, 'ConfirmationDialog':ConfirmationDialog, 
+	'Container':Container, 'Control':Control, 'ConvertTransformModifier3D':ConvertTransformModifier3D, 'ConvexPolygonShape2D':ConvexPolygonShape2D, 'ConvexPolygonShape3D':ConvexPolygonShape3D, 
+	'CopyTransformModifier3D':CopyTransformModifier3D, 'Crypto':Crypto, 'CryptoKey':CryptoKey, 'Cubemap':Cubemap, 'CubemapArray':CubemapArray, 
+	'Curve':Curve, 'Curve2D':Curve2D, 'Curve3D':Curve3D, 'CurveTexture':CurveTexture, 'CurveXYZTexture':CurveXYZTexture, 
+	'CylinderMesh':CylinderMesh, 'CylinderShape3D':CylinderShape3D, 'DPITexture':DPITexture, 'DTLSServer':DTLSServer, 'DampedSpringJoint2D':DampedSpringJoint2D, 
+	'Decal':Decal, 'DirectionalLight2D':DirectionalLight2D, 'DirectionalLight3D':DirectionalLight3D, 'ENetMultiplayerPeer':ENetMultiplayerPeer, 
+	'EncodedObjectAsID':EncodedObjectAsID, 'EngineDebugger':EngineDebugger, 'EngineProfiler':EngineProfiler, 'Environment':Environment, 'Expression':Expression, 
+	'ExternalTexture':ExternalTexture, 'FABRIK3D':FABRIK3D, 'FastNoiseLite':FastNoiseLite, 'FileDialog':FileDialog, 'FlowContainer':FlowContainer, 
+	'FogMaterial':FogMaterial, 'FogVolume':FogVolume, 'FoldableContainer':FoldableContainer, 'FoldableGroup':FoldableGroup, 'FontFile':FontFile, 
+	'FontVariation':FontVariation, 'GDScript':GDScript, 'GLTFObjectModelProperty':GLTFObjectModelProperty, 'GPUParticles2D':GPUParticles2D,
+	'GPUParticles3D':GPUParticles3D, 'GPUParticlesAttractorBox3D':GPUParticlesAttractorBox3D, 'GPUParticlesAttractorSphere3D':GPUParticlesAttractorSphere3D, 'GPUParticlesAttractorVectorField3D':GPUParticlesAttractorVectorField3D, 'GPUParticlesCollisionBox3D':GPUParticlesCollisionBox3D, 
+	'GPUParticlesCollisionHeightField3D':GPUParticlesCollisionHeightField3D, 'GPUParticlesCollisionSDF3D':GPUParticlesCollisionSDF3D, 'GPUParticlesCollisionSphere3D':GPUParticlesCollisionSphere3D, 'Generic6DOFJoint3D':Generic6DOFJoint3D, 'Geometry2D':Geometry2D, 
+	'Geometry3D':Geometry3D, 'GeometryInstance3D':GeometryInstance3D, 'Gradient':Gradient, 'GradientTexture1D':GradientTexture1D, 'GradientTexture2D':GradientTexture2D, 
+	'GraphEdit':GraphEdit, 'GraphElement':GraphElement, 'GraphFrame':GraphFrame, 'GraphNode':GraphNode, 'GridContainer':GridContainer, 
+	'GridMap':GridMap, 'GrooveJoint2D':GrooveJoint2D, 'HBoxContainer':HBoxContainer, 'HFlowContainer':HFlowContainer, 'HScrollBar':HScrollBar, 
+	'HSeparator':HSeparator, 'HSlider':HSlider, 'HSplitContainer':HSplitContainer, 'HTTPRequest':HTTPRequest, 
+	'HashingContext':HashingContext, 'HeightMapShape3D':HeightMapShape3D, 'HingeJoint3D':HingeJoint3D, 'Image':Image, 'ImageFormatLoaderExtension':ImageFormatLoaderExtension, 
+	'ImageTexture':ImageTexture, 'ImageTexture3D':ImageTexture3D, 'ImmediateMesh':ImmediateMesh, 'ImporterMesh':ImporterMesh, 'ImporterMeshInstance3D':ImporterMeshInstance3D, 
+	'InputEventAction':InputEventAction, 'InputEventJoypadButton':InputEventJoypadButton, 'InputEventJoypadMotion':InputEventJoypadMotion, 'InputEventKey':InputEventKey, 'InputEventMIDI':InputEventMIDI, 
+	'InputEventMagnifyGesture':InputEventMagnifyGesture, 'InputEventMouseButton':InputEventMouseButton, 'InputEventMouseMotion':InputEventMouseMotion, 'InputEventPanGesture':InputEventPanGesture, 'InputEventScreenDrag':InputEventScreenDrag, 
+	'InputEventScreenTouch':InputEventScreenTouch, 'InputEventShortcut':InputEventShortcut, 'InputMap':InputMap, 'IntervalTweener':IntervalTweener, 'ItemList':ItemList, 
+	'JSON':JSON, 'JSONRPC':JSONRPC, 'JacobianIK3D':JacobianIK3D, 'JavaClass':JavaClass, 'JavaClassWrapper':JavaClassWrapper, 
+	'JavaObject':JavaObject, 'JointLimitation3D':JointLimitation3D, 'JointLimitationCone3D':JointLimitationCone3D, 'KinematicCollision2D':KinematicCollision2D, 'KinematicCollision3D':KinematicCollision3D, 
+	'Label':Label, 'Label3D':Label3D, 'LabelSettings':LabelSettings, 'LightOccluder2D':LightOccluder2D, 'LightmapGI':LightmapGI, 
+	'LightmapGIData':LightmapGIData, 'LightmapProbe':LightmapProbe, 'LimitAngularVelocityModifier3D':LimitAngularVelocityModifier3D, 'Line2D':Line2D,
+	'LineEdit':LineEdit, 'LinkButton':LinkButton, 'Logger':Logger, 'LookAtModifier3D':LookAtModifier3D, 'MainLoop':MainLoop, 
+	'MarginContainer':MarginContainer, 'Marker2D':Marker2D, 'Marker3D':Marker3D, 'Material':Material, 'MenuBar':MenuBar, 
+	'MenuButton':MenuButton, 'Mesh':Mesh, 'MeshConvexDecompositionSettings':MeshConvexDecompositionSettings, 'MeshDataTool':MeshDataTool, 'MeshInstance2D':MeshInstance2D, 
+	'MeshInstance3D':MeshInstance3D, 'MeshLibrary':MeshLibrary, 'MeshTexture':MeshTexture, 'MethodTweener':MethodTweener, 'MissingNode':MissingNode, 
+	'MissingResource':MissingResource, 'ModifierBoneTarget3D':ModifierBoneTarget3D, 'MovieWriter':MovieWriter, 'MultiMesh':MultiMesh, 'MultiMeshInstance2D':MultiMeshInstance2D, 
+	'MultiMeshInstance3D':MultiMeshInstance3D, 'MultiplayerAPIExtension':MultiplayerAPIExtension, 'MultiplayerPeerExtension':MultiplayerPeerExtension, 'MultiplayerSpawner':MultiplayerSpawner, 'MultiplayerSynchronizer':MultiplayerSynchronizer, 
+	'Mutex':Mutex, 'NativeMenu':NativeMenu, 'NavigationAgent2D':NavigationAgent2D, 'NavigationAgent3D':NavigationAgent3D, 'NavigationLink2D':NavigationLink2D, 
+	'NavigationLink3D':NavigationLink3D, 'NavigationMesh':NavigationMesh, 'NavigationMeshGenerator':NavigationMeshGenerator, 'NavigationMeshSourceGeometryData2D':NavigationMeshSourceGeometryData2D, 'NavigationMeshSourceGeometryData3D':NavigationMeshSourceGeometryData3D, 
+	'NavigationObstacle2D':NavigationObstacle2D, 'NavigationObstacle3D':NavigationObstacle3D, 'NavigationPathQueryParameters2D':NavigationPathQueryParameters2D, 'NavigationPathQueryParameters3D':NavigationPathQueryParameters3D, 'NavigationPathQueryResult2D':NavigationPathQueryResult2D, 
+	'NavigationPathQueryResult3D':NavigationPathQueryResult3D, 'NavigationPolygon':NavigationPolygon, 'NavigationRegion2D':NavigationRegion2D, 'NavigationRegion3D':NavigationRegion3D, 'NavigationServer2DManager':NavigationServer2DManager, 
+	'NavigationServer3DManager':NavigationServer3DManager, 'NinePatchRect':NinePatchRect, 'Node':Node, 'Node2D':Node2D, 'Node3D':Node3D, 
+	'NoiseTexture2D':NoiseTexture2D, 'NoiseTexture3D':NoiseTexture3D, 'ORMMaterial3D':ORMMaterial3D, 'Object':Object, 'OccluderInstance3D':OccluderInstance3D, 
+	'OccluderPolygon2D':OccluderPolygon2D, 'OfflineMultiplayerPeer':OfflineMultiplayerPeer, 'OggPacketSequence':OggPacketSequence, 'OggPacketSequencePlayback':OggPacketSequencePlayback, 'OmniLight3D':OmniLight3D, 
+	'OptimizedTranslation':OptimizedTranslation, 'OptionButton':OptionButton, 'PCKPacker':PCKPacker, 'PackedDataContainer':PackedDataContainer, 'PackedScene':PackedScene, 
+	'PacketPeerDTLS':PacketPeerDTLS, 'PacketPeerExtension':PacketPeerExtension, 'PacketPeerStream':PacketPeerStream, 'PacketPeerUDP':PacketPeerUDP, 'Panel':Panel, 
+	'PanelContainer':PanelContainer, 'PanoramaSkyMaterial':PanoramaSkyMaterial, 'Parallax2D':Parallax2D, 'ParallaxBackground':ParallaxBackground, 'ParallaxLayer':ParallaxLayer, 
+	'ParticleProcessMaterial':ParticleProcessMaterial, 'Path2D':Path2D, 'Path3D':Path3D, 'PathFollow2D':PathFollow2D, 'PathFollow3D':PathFollow3D, 
+	'PhysicalBone2D':PhysicalBone2D, 'PhysicalBone3D':PhysicalBone3D, 'PhysicalBoneSimulator3D':PhysicalBoneSimulator3D, 'PhysicalSkyMaterial':PhysicalSkyMaterial, 'PhysicsDirectBodyState2DExtension':PhysicsDirectBodyState2DExtension, 
+	'PhysicsDirectBodyState3DExtension':PhysicsDirectBodyState3DExtension, 'PhysicsDirectSpaceState2DExtension':PhysicsDirectSpaceState2DExtension, 'PhysicsDirectSpaceState3DExtension':PhysicsDirectSpaceState3DExtension, 'PhysicsMaterial':PhysicsMaterial, 'PhysicsPointQueryParameters2D':PhysicsPointQueryParameters2D, 
+	'PhysicsPointQueryParameters3D':PhysicsPointQueryParameters3D, 'PhysicsRayQueryParameters2D':PhysicsRayQueryParameters2D, 'PhysicsRayQueryParameters3D':PhysicsRayQueryParameters3D, 'PhysicsServer2DExtension':PhysicsServer2DExtension, 'PhysicsServer2DManager':PhysicsServer2DManager, 
+	'PhysicsServer3DExtension':PhysicsServer3DExtension, 'PhysicsServer3DManager':PhysicsServer3DManager, 'PinJoint2D':PinJoint2D, 'PinJoint3D':PinJoint3D, 'PlaceholderCubemap':PlaceholderCubemap, 
+	'PlaceholderCubemapArray':PlaceholderCubemapArray, 'PlaceholderMaterial':PlaceholderMaterial, 'PlaceholderMesh':PlaceholderMesh, 'PlaceholderTexture2D':PlaceholderTexture2D, 'PlaceholderTexture2DArray':PlaceholderTexture2DArray, 
+	'PlaceholderTexture3D':PlaceholderTexture3D, 'PlaneMesh':PlaneMesh, 'PointLight2D':PointLight2D, 'PointMesh':PointMesh, 'Polygon2D':Polygon2D, 
+	'PolygonOccluder3D':PolygonOccluder3D, 'PolygonPathFinder':PolygonPathFinder, 'Popup':Popup, 'PopupMenu':PopupMenu, 'PopupPanel':PopupPanel, 
+	'PortableCompressedTexture2D':PortableCompressedTexture2D, 'PrimitiveMesh':PrimitiveMesh, 'PrismMesh':PrismMesh, 'ProceduralSkyMaterial':ProceduralSkyMaterial, 'ProgressBar':ProgressBar, 
+	'ProjectSettings':ProjectSettings, 'PropertyTweener':PropertyTweener, 'QuadMesh':QuadMesh, 'QuadOccluder3D':QuadOccluder3D, 'RandomNumberGenerator':RandomNumberGenerator, 
+	'Range':Range, 'RayCast2D':RayCast2D, 'RayCast3D':RayCast3D, 'RectangleShape2D':RectangleShape2D, 'RefCounted':RefCounted, 
+	'ReferenceRect':ReferenceRect, 'ReflectionProbe':ReflectionProbe, 'RegEx':RegEx, 'RegExMatch':RegExMatch, 'RemoteTransform2D':RemoteTransform2D, 
+	'RemoteTransform3D':RemoteTransform3D, 'RenderDataExtension':RenderDataExtension, 'RenderSceneBuffersConfiguration':RenderSceneBuffersConfiguration, 'RenderSceneBuffersExtension':RenderSceneBuffersExtension, 
+	'RenderSceneBuffersRD':RenderSceneBuffersRD, 'RenderSceneDataExtension':RenderSceneDataExtension, 'RenderSceneDataRD':RenderSceneDataRD, 'Resource':Resource, 'ResourceFormatLoader':ResourceFormatLoader, 
+	'ResourceFormatSaver':ResourceFormatSaver, 'ResourcePreloader':ResourcePreloader, 'RetargetModifier3D':RetargetModifier3D, 'RibbonTrailMesh':RibbonTrailMesh, 'RichTextEffect':RichTextEffect, 
+	'RichTextLabel':RichTextLabel, 'RigidBody2D':RigidBody2D, 'RigidBody3D':RigidBody3D, 'RootMotionView':RootMotionView, 'SceneMultiplayer':SceneMultiplayer, 
+	'SceneReplicationConfig':SceneReplicationConfig, 'SceneTree':SceneTree, 'ScrollContainer':ScrollContainer, 'SegmentShape2D':SegmentShape2D, 'Semaphore':Semaphore, 
+	'SeparationRayShape2D':SeparationRayShape2D, 'SeparationRayShape3D':SeparationRayShape3D, 'Shader':Shader, 'ShaderGlobalsOverride':ShaderGlobalsOverride, 'ShaderInclude':ShaderInclude, 
+	'ShaderMaterial':ShaderMaterial, 'ShapeCast2D':ShapeCast2D, 'ShapeCast3D':ShapeCast3D, 'Shortcut':Shortcut, 'Skeleton2D':Skeleton2D, 
+	'Skeleton3D':Skeleton3D, 'SkeletonIK3D':SkeletonIK3D, 'SkeletonModification2D':SkeletonModification2D, 'SkeletonModification2DCCDIK':SkeletonModification2DCCDIK, 'SkeletonModification2DFABRIK':SkeletonModification2DFABRIK, 
+	'SkeletonModification2DJiggle':SkeletonModification2DJiggle, 'SkeletonModification2DLookAt':SkeletonModification2DLookAt, 'SkeletonModification2DPhysicalBones':SkeletonModification2DPhysicalBones, 'SkeletonModification2DStackHolder':SkeletonModification2DStackHolder, 'SkeletonModification2DTwoBoneIK':SkeletonModification2DTwoBoneIK, 
+	'SkeletonModificationStack2D':SkeletonModificationStack2D, 'SkeletonModifier3D':SkeletonModifier3D, 'SkeletonProfile':SkeletonProfile, 'SkeletonProfileHumanoid':SkeletonProfileHumanoid, 'Skin':Skin, 
+	'Sky':Sky, 'SliderJoint3D':SliderJoint3D, 'SoftBody3D':SoftBody3D, 'SphereMesh':SphereMesh, 'SphereOccluder3D':SphereOccluder3D, 
+	'SphereShape3D':SphereShape3D, 'SpinBox':SpinBox, 'SplineIK3D':SplineIK3D, 'SplitContainer':SplitContainer, 'SpotLight3D':SpotLight3D, 
+	'SpringArm3D':SpringArm3D, 'SpringBoneCollision3D':SpringBoneCollision3D, 'SpringBoneCollisionCapsule3D':SpringBoneCollisionCapsule3D, 'SpringBoneCollisionPlane3D':SpringBoneCollisionPlane3D, 'SpringBoneCollisionSphere3D':SpringBoneCollisionSphere3D, 
+	'SpringBoneSimulator3D':SpringBoneSimulator3D, 'Sprite2D':Sprite2D, 'Sprite3D':Sprite3D, 'SpriteFrames':SpriteFrames, 'StandardMaterial3D':StandardMaterial3D, 
+	'StaticBody2D':StaticBody2D, 'StaticBody3D':StaticBody3D, 'StatusIndicator':StatusIndicator, 'StreamPeerBuffer':StreamPeerBuffer, 'StreamPeerExtension':StreamPeerExtension, 
+	'StreamPeerGZIP':StreamPeerGZIP, 'StreamPeerTCP':StreamPeerTCP, 'StreamPeerTLS':StreamPeerTLS, 'StreamPeerUDS':StreamPeerUDS, 'StyleBox':StyleBox, 
+	'StyleBoxEmpty':StyleBoxEmpty, 'StyleBoxFlat':StyleBoxFlat, 'StyleBoxLine':StyleBoxLine, 'StyleBoxTexture':StyleBoxTexture, 'SubViewport':SubViewport, 
+	'SubViewportContainer':SubViewportContainer, 'SubtweenTweener':SubtweenTweener, 'SurfaceTool':SurfaceTool, 'SyntaxHighlighter':SyntaxHighlighter, 'SystemFont':SystemFont, 
+	'TCPServer':TCPServer, 'TabBar':TabBar, 'TabContainer':TabContainer, 'TextEdit':TextEdit, 'TextLine':TextLine, 
+	'TextMesh':TextMesh, 'TextParagraph':TextParagraph, 'TextServerAdvanced':TextServerAdvanced, 'TextServerDummy':TextServerDummy, 'TextServerExtension':TextServerExtension, 
+	'Texture':Texture, 'Texture2D':Texture2D, 'Texture2DArray':Texture2DArray, 'Texture2DArrayRD':Texture2DArrayRD, 'Texture2DRD':Texture2DRD, 
+	'Texture3D':Texture3D, 'Texture3DRD':Texture3DRD, 'TextureButton':TextureButton, 'TextureCubemapArrayRD':TextureCubemapArrayRD, 'TextureCubemapRD':TextureCubemapRD, 
+	'TextureLayered':TextureLayered, 'TextureProgressBar':TextureProgressBar, 'TextureRect':TextureRect, 'Theme':Theme, 'Thread':Thread, 
+	'TileData':TileData, 'TileMap':TileMap, 'TileMapLayer':TileMapLayer, 'TileMapPattern':TileMapPattern, 'TileSet':TileSet, 
+	'TileSetAtlasSource':TileSetAtlasSource, 'TileSetScenesCollectionSource':TileSetScenesCollectionSource, 'Time':Time, 'Timer':Timer, 'TorusMesh':TorusMesh, 
+	'TouchScreenButton':TouchScreenButton, 'Translation':Translation, 'TranslationDomain':TranslationDomain, 'Tree':Tree, 'TriangleMesh':TriangleMesh, 
+	'TubeTrailMesh':TubeTrailMesh, 'Tween':Tween, 'TwoBoneIK3D':TwoBoneIK3D, 'UDPServer':UDPServer, 'UDSServer':UDSServer, 
+	'UPNP':UPNP, 'UPNPDevice':UPNPDevice, 'UndoRedo':UndoRedo, 'VBoxContainer':VBoxContainer, 
+	'VFlowContainer':VFlowContainer, 'VScrollBar':VScrollBar, 'VSeparator':VSeparator, 'VSlider':VSlider, 'VSplitContainer':VSplitContainer, 
+	'VehicleBody3D':VehicleBody3D, 'VehicleWheel3D':VehicleWheel3D, 'ViewportTexture':ViewportTexture, 'VisibleOnScreenEnabler2D':VisibleOnScreenEnabler2D, 'VisibleOnScreenEnabler3D':VisibleOnScreenEnabler3D, 
+	'VisibleOnScreenNotifier2D':VisibleOnScreenNotifier2D, 'VisibleOnScreenNotifier3D':VisibleOnScreenNotifier3D, 'VisualInstance3D':VisualInstance3D, 'VisualShader':VisualShader, 'VoxelGI':VoxelGI, 
+	'VoxelGIData':VoxelGIData, 'WeakRef':WeakRef, 'WebRTCDataChannelExtension':WebRTCDataChannelExtension, 'WebRTCMultiplayerPeer':WebRTCMultiplayerPeer, 'WebRTCPeerConnection':WebRTCPeerConnection, 
+	'WebRTCPeerConnectionExtension':WebRTCPeerConnectionExtension, 'WebSocketMultiplayerPeer':WebSocketMultiplayerPeer, 'WebSocketPeer':WebSocketPeer, 'Window':Window, 'World2D':World2D, 
+	'World3D':World3D, 'WorldBoundaryShape2D':WorldBoundaryShape2D, 'WorldBoundaryShape3D':WorldBoundaryShape3D, 'WorldEnvironment':WorldEnvironment, 'X509Certificate':X509Certificate, 
 }
 
 
 ## Listens for errors.
 static var error_server := A2JErrorServer.new()
+## Current state of A2J.
+static var current_state:State = State.IDLE
+## The time in milliseconds spent during the last [code]to_json[/code] or [code]from_json[/code] call.
+static var time_to_finish:float = 0
 
 ## Data that [A2JTypeHandler] objects can share & use during serialization.
 ## Cleared before & after [code]to_json[/code] or [code]from_json[/code] is called.
-static var _process_data:Dictionary = {}
+static var _process_data: Dictionary
+
+## The raw ruleset currently being used in serialization. Gets reset to the default ruleset after serialization.
+static var _current_ruleset := default_ruleset
 
 ## Array of functions for [A2JTypeHandler] objects to add to. Will be called in order after the main serialization has completed.
 static var _process_next_pass_functions:Array[Callable] = []
+
+## Array of property names, pointing to where the data structure being serialized is currently at.
+## Used to find exactly where in the data structure an error was found.
+static var _tree_position: Array[String]
+const _default_tree_position:Array[String] = ['ROOT']
+
+
+## Do not instantiate this class. All functions & variables are static.
+func _init() -> void:
+	assert(false, 'A2J class should not be instantiated.')
+
+
+## Returns the version of the plugin. If version could not be found, returns an empty string.
+static func get_version() -> String:
+	var config_file := ConfigFile.new()
+	config_file.load('res://addons/A2J/plugin.cfg')
+	return config_file.get_value('plugin', 'version', '')
 
 
 ## Report an error to Any-JSON.
 ## [param translations] should be strings.
 static func report_error(error:int, ...translations) -> void:
-	var a2jError_ = A2JTypeHandler.a2jError % 'A2J'
+	var a2jError_ = A2JTypeHandler.a2jError % ['A2J', ' > '.join(A2J._tree_position)]
 	var message = error_strings.get(error)
 	if message is not String: printerr(a2jError_+str(error))
 	else:
@@ -165,17 +260,26 @@ static func report_error(error:int, ...translations) -> void:
 ## If [param value] is an [Object], only objects in the [code]object_registry[/code] can be converted.
 ## [br][br]
 ## Returns [code]null[/code] if failed.
-static func to_json(value:Variant, ruleset:=default_ruleset_to) -> Variant:
+static func to_json(value:Variant, ruleset:Dictionary[String,Dictionary]=_current_ruleset) -> Variant:
+	var start_tick := Time.get_ticks_usec()
+	current_state = State.SERIALIZING
+	_current_ruleset = ruleset
+	_tree_position = _default_tree_position.duplicate()
 	_process_next_pass_functions.clear()
 	_process_data.clear()
 	_init_handler_data()
 	var result = _to_json(value, ruleset)
 	result = _call_next_pass_functions(value, result, ruleset)
 	_process_data.clear()
+	_current_ruleset = default_ruleset
+	current_state = State.IDLE
+	time_to_finish = (Time.get_ticks_usec()-start_tick)/1000.0
 	return result
 
 
-static func _to_json(value:Variant, ruleset:=default_ruleset_to) -> Variant:
+static func _to_json(value:Variant, raw_ruleset:Dictionary[String,Dictionary]=_current_ruleset) -> Variant:
+	var ruleset := _get_runtime_ruleset(value, raw_ruleset)
+
 	# Get type of value.
 	var type := type_string(typeof(value))
 	var object_class: String
@@ -185,10 +289,8 @@ static func _to_json(value:Variant, ruleset:=default_ruleset_to) -> Variant:
 	if _type_excluded(type, ruleset): return null
 	# If class excluded, return null.
 	elif object_class && _class_excluded(object_class, ruleset): return null
-	# If type is primitive, return the value unchanged.
+	# If type is primitive, return value unchanged (except when rules apply).
 	if typeof(value) in primitive_types:
-		if value is float && ruleset.get('fppe_mitigation'):
-			value = snappedf(value, 0.00000001)
 		return value
 
 	# Get type handler.
@@ -209,23 +311,32 @@ static func _to_json(value:Variant, ruleset:=default_ruleset_to) -> Variant:
 
 
 ## Convert [param value] to it's original value. Returns [code]null[/code] if failed.
-static func from_json(value, ruleset:=default_ruleset_from) -> Variant:
+static func from_json(value, ruleset:Dictionary[String,Dictionary]=_current_ruleset) -> Variant:
+	var start_tick := Time.get_ticks_usec()
+	current_state = State.DESERIALIZING
+	_current_ruleset = ruleset
+	_tree_position = _default_tree_position.duplicate()
 	_process_next_pass_functions.clear()
 	_process_data.clear()
 	_init_handler_data()
 	var result = _from_json(value, ruleset)
 	result = _call_next_pass_functions(value, result, ruleset)
 	_process_data.clear()
+	_current_ruleset = default_ruleset
+	current_state = State.IDLE
+	time_to_finish = (Time.get_ticks_usec()-start_tick)/1000.0
 	return result
 
 
 ## [param type_details] tells the function how to type the result.
-static func _from_json(value, ruleset:=default_ruleset_from, type_details:Dictionary={}) -> Variant:
+static func _from_json(value, type_details:Dictionary={}, raw_ruleset:Dictionary[String,Dictionary]=_current_ruleset) -> Variant:
+	var ruleset = _get_runtime_ruleset(value, raw_ruleset)
+
 	# Get type of value.
 	var type: String
 	var object_class: String
 	if value is Dictionary:
-		var split_type:Array = value.get('.type', '').split(':')
+		var split_type:Array = value.get('.t', '').split(':')
 		type = split_type[0]
 		if split_type.size() == 2: object_class = split_type[1]
 		if type == '': type = 'Dictionary'
@@ -270,6 +381,48 @@ static func _from_json(value, ruleset:=default_ruleset_from, type_details:Dictio
 	return result
 
 
+## Get the runtime ruleset.
+static func _get_runtime_ruleset(variant:Variant, ruleset:Dictionary[String,Dictionary]) -> Dictionary:
+	var result:Dictionary = {}
+	for key:String in ruleset:
+		var rule_group:Dictionary = ruleset[key]
+
+		# Determine if the group is valid in this instance.
+		var valid:bool = false
+		if key == '@global': valid = true
+		elif key.begins_with('@depth'):
+			var expression:String = key.split(':')[-1]
+			var expected_depth:int = expression.to_int()
+			var current_depth:int = _tree_position.size()-1
+			if expression.ends_with('+'):
+				if current_depth >= expected_depth: valid = true
+			elif expression.ends_with('-'):
+				if current_depth <= expected_depth: valid = true
+			else:
+				if current_depth == expected_depth: valid = true
+		elif variant is RefCounted:
+			valid = A2JUtil.get_class_name(variant) == key or variant.is_class(key)
+		# Skip group if invalid.
+		if not valid: continue
+
+		# Merge rule group with result.
+		for key_2:String in rule_group:
+			var valid_2:bool = true
+			var split_key := key_2.split('@')
+			if split_key[-1] == 'ser' && current_state != State.SERIALIZING: valid_2 = false
+			elif split_key[-1] == 'des' && current_state != State.DESERIALIZING: valid_2 = false
+			if not valid_2: continue
+			var new_key:String = split_key[0]
+			var value = rule_group[new_key]
+			if not result.has(new_key):
+				result.set(new_key, value)
+				continue
+			elif value is Array:
+				result[new_key].append_array(value)
+			elif value is Dictionary:
+				result[new_key].merge(value, true)
+
+	return result
 
 
 ## Returns whether or not the [param type] is excluded in the [param ruleset].
@@ -277,13 +430,13 @@ static func _type_excluded(type:String, ruleset:Dictionary) -> bool:
 	# Get type exclusions & inclusions.
 	var type_exclusions = ruleset.get('type_exclusions', [])
 	var type_inclusions = ruleset.get('type_inclusions', [])
-	# Throw error if is not an array.
-	if type_exclusions is not Array or type_inclusions is not Array:
-		report_error(1)
-		return true
-
 	# Return whether or not the type is excluded.
-	return type in type_exclusions or (type_inclusions.size() > 0 && type not in type_inclusions)
+	if type_exclusions is Array && type_inclusions is Array:
+		return type in type_exclusions or (type_inclusions.size() > 0 && type not in type_inclusions)
+
+	# Throw error if is not an array.
+	report_error(1)
+	return true
 
 
 ## Returns whether or not the [param object_class] is excluded in the [param ruleset].
@@ -291,18 +444,18 @@ static func _class_excluded(object_class:String, ruleset:Dictionary) -> bool:
 	# Get class exclusions & inclusions.
 	var class_exclusions = ruleset.get('class_exclusions', [])
 	var class_inclusions = ruleset.get('class_inclusions', [])
-	# Throw error if is not an array.
-	if class_exclusions is not Array or class_inclusions is not Array:
-		report_error(2)
-		return true
-
 	# Return whether or not class is excluded.
-	return object_class in class_exclusions or (class_inclusions.size() > 0 && object_class not in class_inclusions)
+	if class_exclusions is Array && class_inclusions is Array:
+		return object_class in class_exclusions or (class_inclusions.size() > 0 && object_class not in class_inclusions)
+
+	# Throw error if is not an array.
+	report_error(2)
+	return true
 
 
 ## Initialize data for all registered [code]type_handlers[/code], into the [code]_process_data[/code] variable.
 static func _init_handler_data() -> void:
-	for key in type_handlers:
+	for key:String in type_handlers:
 		var handler:A2JTypeHandler = type_handlers[key]
 		_process_data.merge(handler.init_data.duplicate(true), true)
 
@@ -310,6 +463,6 @@ static func _init_handler_data() -> void:
 ## Calls all functions in [code]_process_next_pass_functions[/code] with the given [param value], [param result], & [param ruleset] (in that order).
 ## [param result] is changed to the return value of the last next pass function & [param result] is returned after all functions have been called.
 static func _call_next_pass_functions(value, result, ruleset:Dictionary) -> Variant:
-	for callable in _process_next_pass_functions:
+	for callable:Callable in _process_next_pass_functions:
 		result = callable.call(value, result, ruleset)
 	return result

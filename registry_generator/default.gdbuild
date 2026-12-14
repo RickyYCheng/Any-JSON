@@ -1,0 +1,37 @@
+{
+	"disabled_build_options": {
+		"disable_xr": true
+	},
+	"disabled_classes": [
+		"AnimationNode",
+		"AnimationNodeStateMachinePlayback",
+		"AnimationNodeStateMachineTransition",
+		"AudioEffect",
+		"AudioListener2D",
+		"AudioListener3D",
+		"AudioStream",
+		"AudioStreamPlayer",
+		"AudioStreamPlayer2D",
+		"AudioStreamPlayer3D",
+		"GDExtension",
+		"GLTFAccessor",
+		"GLTFAnimation",
+		"GLTFBufferView",
+		"GLTFCamera",
+		"GLTFDocument",
+		"GLTFDocumentExtension",
+		"GLTFLight",
+		"GLTFMesh",
+		"GLTFNode",
+		"GLTFPhysicsBody",
+		"GLTFPhysicsShape",
+		"GLTFSkeleton",
+		"GLTFSkin",
+		"GLTFSpecGloss",
+		"GLTFState",
+		"GLTFTexture",
+		"GLTFTextureSampler",
+		"VisualShaderNode"
+	],
+	"type": "build_profile"
+}
